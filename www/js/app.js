@@ -27,7 +27,10 @@
   const HORIZON_DAYS = 60;
   const MAX_NOTIFS = 300;
   const TEST_ID = 99999;
-  const LS = { types: 'turnos_shift_types', asg: 'turnos_assignments', rem: 'turnos_reminders', set: 'turnos_settings' };
+  const LS = {
+    types: 'turnos_shift_types', asg: 'turnos_assignments', rem: 'turnos_reminders',
+    set: 'turnos_settings', del: 'turnos_deleted'
+  };
 
   // ---------- Capacitor (si existe) ----------
   const Cap = window.Capacitor;
@@ -76,30 +79,124 @@
     assignments: {},            // "YYYY-MM-DD": { shiftId, extraHours, note }
     reminders: [],              // { id, title, date, time, lead, repeat }
     settings: { shiftAlerts: false, shiftLead: 60 },
+    deleted: { shiftTypes: {}, assignments: {}, reminders: {} },  // borrados: id -> hora
     sheetOpen: false
   };
 
   // ---------- Persistencia ----------
+  // Cada registro lleva su hora de última modificación y los borrados dejan
+  // una marca; así el móvil y el PC pueden mezclar cambios sin pisarse.
+  // Las horas se ponen solas: al guardar se compara con la foto anterior y
+  // se sella solo lo que ha cambiado de verdad.
   function readJSON(k, fallback) {
     try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : fallback; } catch (e) { return fallback; }
   }
+  let foto = { shiftTypes: {}, assignments: {}, reminders: {}, settings: '' };
+  const sinSello = (o) => { const c = { ...o }; delete c.updatedAt; return JSON.stringify(c); };
+
   function load() {
     state.shiftTypes = migrateTypes(readJSON(LS.types, null) || DEFAULT_SHIFT_TYPES.map((t) => ({ ...t })));
     state.assignments = readJSON(LS.asg, {}) || {};
     state.reminders = readJSON(LS.rem, []) || [];
     state.settings = { ...state.settings, ...(readJSON(LS.set, {}) || {}) };
+    state.deleted = { shiftTypes: {}, assignments: {}, reminders: {}, ...(readJSON(LS.del, {}) || {}) };
+    // Los datos guardados por versiones anteriores no traen hora. Se les pone
+    // la más antigua posible: así cualquier cambio real, venga de donde venga,
+    // tiene preferencia sobre ellos, pero no se pierden.
+    const viejo = (o) => { if (!o.updatedAt) o.updatedAt = 1; };
+    state.shiftTypes.forEach(viejo);
+    state.reminders.forEach(viejo);
+    Object.values(state.assignments).forEach(viejo);
+    viejo(state.settings);
+    tomarFoto();
   }
-  function save() {
+
+  function tomarFoto() {
+    foto = { shiftTypes: {}, assignments: {}, reminders: {}, settings: sinSello(state.settings) };
+    state.shiftTypes.forEach((t) => { foto.shiftTypes[t.id] = sinSello(t); });
+    state.reminders.forEach((r) => { foto.reminders[r.id] = sinSello(r); });
+    for (const [k, v] of Object.entries(state.assignments)) foto.assignments[k] = sinSello(v);
+  }
+
+  // Sella lo modificado y anota lo que ha desaparecido.
+  function sellarCambios() {
+    const t = Date.now();
+    const vivos = {
+      shiftTypes: Object.fromEntries(state.shiftTypes.map((x) => [x.id, x])),
+      reminders: Object.fromEntries(state.reminders.map((x) => [x.id, x])),
+      assignments: state.assignments
+    };
+    for (const parte of ['shiftTypes', 'reminders', 'assignments']) {
+      for (const [k, v] of Object.entries(vivos[parte])) {
+        const ahora = sinSello(v);
+        if (foto[parte][k] !== ahora) { v.updatedAt = t; delete state.deleted[parte][k]; }
+        else if (!v.updatedAt) v.updatedAt = t;
+      }
+      for (const k of Object.keys(foto[parte])) {
+        if (!(k in vivos[parte])) state.deleted[parte][k] = t;
+      }
+    }
+    if (foto.settings !== sinSello(state.settings)) state.settings.updatedAt = t;
+    else if (!state.settings.updatedAt) state.settings.updatedAt = t;
+    tomarFoto();
+  }
+
+  function guardarDisco() {
     localStorage.setItem(LS.types, JSON.stringify(state.shiftTypes));
     localStorage.setItem(LS.asg, JSON.stringify(state.assignments));
     localStorage.setItem(LS.rem, JSON.stringify(state.reminders));
     localStorage.setItem(LS.set, JSON.stringify(state.settings));
+    localStorage.setItem(LS.del, JSON.stringify(state.deleted));
   }
+
+  // Guardado normal: lo que ha cambiado aquí se sella con la hora actual.
+  function save() {
+    sellarCambios();
+    guardarDisco();
+    if (window.TurnosSync) TurnosSync.avisarCambioLocal();
+  }
+
+  // Guardado de lo que llega del otro dispositivo: se conservan sus horas
+  // tal cual. Si se volvieran a sellar, este equipo parecería el autor del
+  // cambio y el reparto de quién va primero dejaría de tener sentido.
+  function guardarSinSellar() {
+    tomarFoto();
+    guardarDisco();
+  }
+
+  // ---------- Conversión para la sincronización ----------
+  function exportarEstado() {
+    const tipos = {};
+    state.shiftTypes.forEach((t, i) => { tipos[t.id] = { ...t, order: i }; });
+    const alertas = {};
+    state.reminders.forEach((r) => { alertas[r.id] = { ...r }; });
+    return {
+      app: 'turnos', version: 3,
+      shiftTypes: tipos,
+      assignments: JSON.parse(JSON.stringify(state.assignments)),
+      reminders: alertas,
+      settings: { ...state.settings },
+      deleted: JSON.parse(JSON.stringify(state.deleted))
+    };
+  }
+
+  function aplicarEstado(datos) {
+    const tipos = Object.entries(datos.shiftTypes || {})
+      .map(([id, t]) => ({ ...t, id }))
+      .sort((a, b) => (a.order ?? 99) - (b.order ?? 99));
+    state.shiftTypes = migrateTypes(tipos);
+    state.assignments = datos.assignments || {};
+    state.reminders = Object.entries(datos.reminders || {}).map(([id, r]) => ({ ...r, id }));
+    state.settings = { shiftAlerts: false, shiftLead: 60, ...(datos.settings || {}) };
+    state.deleted = { shiftTypes: {}, assignments: {}, reminders: {}, ...(datos.deleted || {}) };
+  }
+
   function migrateTypes(types) {
     return (types || []).map((t) => ({
       id: t.id, name: t.name || 'Turno', color: t.color || '#64748b',
       hours: num(t.hours), start: t.start || '',
-      abbr: (t.abbr || (t.name || '?').trim().charAt(0)).toUpperCase().slice(0, 3)
+      abbr: (t.abbr || (t.name || '?').trim().charAt(0)).toUpperCase().slice(0, 3),
+      updatedAt: +t.updatedAt || 0
     }));
   }
   const typeById = (id) => state.shiftTypes.find((t) => t.id === id);
@@ -340,6 +437,8 @@
       html += `<button class="${cls.join(' ')}" data-day="${k}" ${style}>
         <span class="num">${d}</span>
         <span class="abbr">${st ? esc(st.abbr) : ''}</span>
+        <span class="full">${st ? esc(st.name) : ''}</span>
+        ${a && a.note ? `<span class="note-prev">${esc(a.note)}</span>` : ''}
         <span class="marks">${a && a.note ? '<i class="mark-note"></i>' : ''}${hasRem ? '<i class="mark-bell"></i>' : ''}</span>
         ${a && a.extraHours > 0 ? `<span class="xtra">+${a.extraHours}</span>` : ''}
       </button>`;
@@ -399,7 +498,25 @@
   function renderCalendar() {
     renderPeriod();
     renderPaintbar();
-    if (state.view === 'month') { renderMonth(); renderDayDetail(); } else renderYear();
+    if (state.view === 'month') { renderMonth(); renderDayDetail(); renderSideAgenda(); } else renderYear();
+  }
+
+  // Columna derecha del panel de PC: las siguientes alertas de un vistazo.
+  function renderSideAgenda() {
+    const box = $('sideAgenda');
+    if (!box) return;
+    const ev = upcomingEvents(30).slice(0, 6);
+    const tk = todayKey();
+    box.innerHTML = `<h3 class="label" style="margin:18px 0 6px">Próximas alertas</h3>` + (ev.length
+      ? ev.map((e) => {
+        const cuando = e.k === tk ? 'Hoy' : e.k === addDays(tk, 1) ? 'Mañana' : fmtShort(e.k);
+        const titulo = e.kind === 'rem' ? e.rem.title : `Turno de ${e.st.name}`;
+        return `<button class="list-item" data-goto="${e.k}">
+            <span class="li-time">${esc(e.time)}</span>
+            <span class="li-main"><b>${esc(titulo)}</b><small>${esc(cuando)}</small></span>
+          </button>`;
+      }).join('')
+      : `<div class="empty-state" style="padding:16px">Sin alertas próximas</div>`);
   }
 
   // =========================================================
@@ -751,8 +868,9 @@
   // =========================================================
   async function exportBackup() {
     const data = {
-      app: 'turnos', version: 2, exportDate: new Date().toISOString(),
-      shiftTypes: state.shiftTypes, assignments: state.assignments, reminders: state.reminders, settings: state.settings
+      app: 'turnos', version: 3, exportDate: new Date().toISOString(),
+      shiftTypes: state.shiftTypes, assignments: state.assignments, reminders: state.reminders,
+      settings: state.settings, deleted: state.deleted
     };
     const json = JSON.stringify(data, null, 2);
     const name = `turnos_copia_${todayKey()}.json`;
@@ -783,6 +901,7 @@
         state.assignments = d.assignments || {};
         state.reminders = Array.isArray(d.reminders) ? d.reminders : [];
         if (d.settings) state.settings = { ...state.settings, ...d.settings };
+        if (d.deleted) state.deleted = { shiftTypes: {}, assignments: {}, reminders: {}, ...d.deleted };
         save(); scheduleAll(); renderAll(); toast('Datos importados');
       } catch (e) { toast('El archivo no es una copia válida de Turnos'); }
     };
@@ -840,6 +959,10 @@
       const dx = e.changedTouches[0].clientX - sx, dy = e.changedTouches[0].clientY - sy;
       if (Math.abs(dx) > 70 && Math.abs(dx) > Math.abs(dy) * 1.5) shiftPeriod(dx < 0 ? 1 : -1);
     }, { passive: true });
+
+    $('sideAgenda').addEventListener('click', (e) => {
+      const g = e.target.closest('[data-goto]'); if (g) goToDay(g.dataset.goto);
+    });
 
     $('dayDetail').addEventListener('click', (e) => {
       const act = e.target.closest('[data-act]');
@@ -962,7 +1085,10 @@
       const el = e.target;
       if (!el || !el.matches || !el.matches('input, textarea, select')) return;
       setTimeout(() => {
-        const sinNoticias = kbNative < 0 &&
+        // Solo en pantallas táctiles: en un PC no hay teclado en pantalla
+        // y reservar sitio dejaría un hueco vacío.
+        const tactil = isNative || (window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
+        const sinNoticias = tactil && kbNative < 0 &&
           Math.abs(window.innerHeight - fullH) < 40 &&
           (!vv || Math.abs(vv.height - window.innerHeight) < 40);
         if (sinNoticias) { setVars(Math.round(fullH * 0.46)); setTimeout(centerFocused, 80); }
@@ -1003,6 +1129,113 @@
   }
 
   // ---------- Arranque ----------
+  // =========================================================
+  //   SINCRONIZACIÓN ENTRE MÓVIL Y PC
+  // =========================================================
+  function iniciarSync() {
+    if (!window.TurnosSync) return;
+
+    TurnosSync.alCambiarEstado(pintarEstadoSync);
+
+    TurnosSync.iniciar({
+      getLocal: exportarEstado,
+      // Llega el resultado de la mezcla. Si 'soloGuardar' es cierto, lo que
+      // mandamos y lo que hay en el servidor ya coincidían: basta con dejar
+      // constancia en el disco, sin repintar ni reprogramar avisos.
+      applyMerged(datos, soloGuardar) {
+        aplicarEstado(datos);
+        guardarSinSellar();
+        if (!soloGuardar) {
+          renderAll();
+          scheduleAll();
+          if (state.sheetOpen) toast('Hay cambios nuevos del otro dispositivo', 3000);
+        }
+      }
+    });
+
+    $('syncNowBtn').addEventListener('click', async () => {
+      if (!TurnosSync.activa()) { abrirSyncSheet(); return; }
+      const r = await TurnosSync.ahora();
+      if (r && r.ok) toast(r.traidos ? 'Datos actualizados desde el servidor' : 'Todo estaba al día');
+    });
+    $('syncSetupBtn').addEventListener('click', abrirSyncSheet);
+    $('syncChip').addEventListener('click', () => {
+      if (!TurnosSync.activa()) { switchTab('set'); setTimeout(abrirSyncSheet, 250); return; }
+      TurnosSync.ahora();
+    });
+    pintarCajaSync();
+  }
+
+  function pintarEstadoSync(e) {
+    const chip = $('syncChip');
+    if (!chip) return;
+    const iconos = { off: 'i-cloud-off', idle: 'i-cloud', sync: 'i-refresh', ok: 'i-cloud-ok', error: 'i-warn', offline: 'i-cloud-off' };
+    chip.className = 'sync-chip ' + e.fase;
+    chip.innerHTML = `<svg><use href="#${iconos[e.fase] || 'i-cloud'}"/></svg><span>${esc(e.texto)}</span>`;
+    chip.title = e.texto;
+    const det = $('syncEstado');
+    if (det) {
+      det.className = 'sync-estado ' + e.fase;
+      det.textContent = e.texto;
+    }
+  }
+
+  function pintarCajaSync() {
+    const c = window.TurnosSync ? TurnosSync.config() : null;
+    const caja = $('syncInfo');
+    if (!caja) return;
+    caja.innerHTML = c
+      ? `<div><span>Repositorio</span><b>${esc(c.owner)}/${esc(c.repo)}</b></div>
+         <div><span>Archivo</span><b>${esc(c.path)}</b></div>
+         <div><span>Este equipo</span><b>${esc(c.device)}</b></div>`
+      : `<p class="hint" style="margin:0">Todavía no está conectado. Al conectarlo, los turnos, notas y alertas se guardan en un repositorio privado tuyo de GitHub y el móvil y el PC se ponen de acuerdo solos.</p>`;
+    $('syncSetupBtn').textContent = c ? 'Cambiar conexión' : 'Conectar con GitHub';
+    $('syncNowBtn').classList.toggle('hidden', !c);
+  }
+
+  function abrirSyncSheet() {
+    const c = (window.TurnosSync && TurnosSync.config()) || { owner: 'rutasyrecorridos-byte', repo: 'turnos-datos', path: 'datos.json', branch: 'main' };
+    openSheet('Sincronizar con GitHub', 'Para que el móvil y el PC compartan los mismos datos', `
+      <p class="hint" style="margin-top:0">Hace falta un repositorio <b>privado</b> donde guardar el archivo de datos, y una clave de acceso con permiso para escribir en él. Los pasos exactos están en el archivo LÉEME del proyecto.</p>
+      <div class="form-grid">
+        <div><label class="form-label" for="syOwner">Usuario u organización</label><input id="syOwner" class="input" autocapitalize="off" spellcheck="false" value="${esc(c.owner)}"></div>
+        <div><label class="form-label" for="syRepo">Repositorio privado</label><input id="syRepo" class="input" autocapitalize="off" spellcheck="false" value="${esc(c.repo)}"></div>
+        <div><label class="form-label" for="syPath">Archivo</label><input id="syPath" class="input" autocapitalize="off" spellcheck="false" value="${esc(c.path)}"></div>
+        <div><label class="form-label" for="syBranch">Rama</label><input id="syBranch" class="input" autocapitalize="off" spellcheck="false" value="${esc(c.branch)}"></div>
+      </div>
+      <label class="form-label" for="syToken">Clave de acceso (token)</label>
+      <input id="syToken" class="input" type="password" autocapitalize="off" spellcheck="false" placeholder="github_pat_…">
+      <p class="hint">La clave se queda guardada solo en este dispositivo. Si pierdes el móvil, bórrala desde GitHub y haz otra.</p>
+      <div class="sheet-actions">
+        ${(window.TurnosSync && TurnosSync.activa()) ? '<button type="button" class="btn danger" id="syOff">Desconectar</button>' : ''}
+        <button type="button" class="btn primary" id="syOk"><svg><use href="#i-cloud"/></svg>Conectar</button>
+      </div>
+      <div id="syMsg" class="hint"></div>`, () => {
+      $('syOk').addEventListener('click', async () => {
+        const tok = $('syToken').value.trim();
+        if (!tok) { $('syMsg').textContent = 'Falta la clave de acceso.'; return; }
+        $('syOk').disabled = true;
+        $('syMsg').textContent = 'Conectando…';
+        const r = await TurnosSync.conectar({
+          owner: $('syOwner').value, repo: $('syRepo').value,
+          path: $('syPath').value, branch: $('syBranch').value, token: tok
+        });
+        $('syOk').disabled = false;
+        if (r && r.ok) {
+          closeSheet(); pintarCajaSync(); renderAll();
+          toast('Conectado. Los datos ya se comparten entre dispositivos.', 3500);
+        } else {
+          $('syMsg').textContent = 'No se pudo conectar: ' + ((r && r.error && r.error.message) || 'revisa los datos');
+        }
+      });
+      const off = $('syOff');
+      if (off) off.addEventListener('click', () => {
+        if (!confirm('¿Desconectar este dispositivo? Los datos que ya tienes aquí se conservan, pero dejarán de compartirse.')) return;
+        TurnosSync.desconectar(); closeSheet(); pintarCajaSync();
+      });
+    });
+  }
+
   function start() {
     load();
     bind();
@@ -1011,6 +1244,7 @@
     bindNative();
     initNotifications();
     if (!LN) refreshPermBox();
+    iniciarSync();
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start); else start();
 })();

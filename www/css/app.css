@@ -276,3 +276,141 @@ textarea.input { resize: none; min-height: 84px; }
   z-index: 60; background: #0f172a; color: #fff; font-weight: 600; font-size: 14px;
   padding: 10px 16px; border-radius: 12px; box-shadow: 0 10px 30px rgba(15,23,42,.25); max-width: 90vw; text-align: center;
 }
+
+/* =========================================================
+   INDICADOR DE SINCRONIZACIÓN (móvil y PC)
+   ========================================================= */
+.sync-chip {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 6px 10px; border-radius: 999px; font-size: 12px; font-weight: 600;
+  border: 1px solid var(--border); background: var(--surface-2); color: var(--muted);
+  max-width: 42px; overflow: hidden; white-space: nowrap; transition: max-width .2s, color .2s;
+}
+.sync-chip svg { width: 16px; height: 16px; flex-shrink: 0; }
+.sync-chip span { display: none; }
+.sync-chip.sync { color: var(--accent); }
+.sync-chip.sync svg { animation: girar 1s linear infinite; }
+.sync-chip.ok { color: #047857; background: rgba(16,185,129,.1); border-color: rgba(16,185,129,.3); }
+.sync-chip.error { color: #be123c; background: rgba(244,63,94,.08); border-color: rgba(244,63,94,.3); }
+.sync-chip.offline { color: #b45309; }
+@keyframes girar { to { transform: rotate(360deg); } }
+
+.sync-estado { font-size: 12px; font-weight: 600; color: var(--muted); }
+.sync-estado.ok { color: #047857; }
+.sync-estado.error { color: #be123c; }
+.sync-estado.sync { color: var(--accent); }
+.sync-info { display: grid; gap: 6px; font-size: 13px; margin-bottom: 4px; }
+.sync-info div { display: flex; justify-content: space-between; gap: 12px; }
+.sync-info span { color: var(--muted); }
+.sync-info b { font-weight: 600; text-align: right; word-break: break-all; }
+
+.desk-only { display: none; }
+.tab.cols > .col { display: contents; }
+.cell .full, .cell .note-prev { display: none; }
+
+/* =========================================================
+   PANEL DE PC  (a partir de 1000 px de ancho)
+   Mismos colores, mismos componentes: solo cambia la colocación.
+   ========================================================= */
+@media (min-width: 1000px) {
+  :root { --side-w: 212px; }
+
+  body { background: var(--bg); }
+
+  .topbar {
+    padding: 14px 28px;
+    gap: 16px;
+  }
+  .logo { width: 44px; height: 44px; }
+  .brand h1 { font-size: 19px; }
+  .sync-chip { max-width: 240px; padding: 7px 14px; font-size: 13px; }
+  .sync-chip span { display: inline; }
+
+  /* La barra de pestañas pasa a ser barra lateral */
+  .tabbar {
+    top: 73px; bottom: 0; right: auto; left: 0;
+    width: var(--side-w); height: auto; padding: 14px 10px;
+    display: flex; flex-direction: column; gap: 4px;
+    border-top: 0; border-right: 1px solid var(--border);
+    background: var(--surface);
+  }
+  .tabbar button {
+    flex-direction: row; justify-content: flex-start; gap: 12px;
+    padding: 11px 14px; border-radius: 11px; font-size: 14.5px; width: 100%;
+  }
+  .tabbar button svg { width: 20px; height: 20px; }
+  .tabbar button.on { background: rgba(8,145,178,.1); }
+  .tabbar button.on::before { display: none; }
+  .badge { position: static; margin-left: auto; }
+
+  main {
+    margin-left: var(--side-w); max-width: none;
+    padding: 22px 28px 48px; min-height: calc(100vh - 73px);
+  }
+  .tab.active { max-width: 1400px; }
+
+  /* Calendario y detalle, en paralelo */
+  .cal-wrap {
+    display: grid; grid-template-columns: minmax(0, 1fr) 352px;
+    gap: 22px; align-items: start;
+  }
+  .cal-side { position: sticky; top: 95px; }
+  .day-detail { margin-top: 0; }
+  .desk-only { display: block; }
+
+  .weekdays span { font-size: 12px; padding: 6px 0; }
+  .month-grid { gap: 7px; }
+  .cell { aspect-ratio: auto; min-height: 92px; padding: 7px 8px; border-radius: 12px; }
+  .cell .num { font-size: 15px; }
+  .cell .abbr { font-size: 12px; }
+  .cell:hover { border-color: var(--accent); }
+  .cell.has-shift:hover { filter: brightness(1.08); }
+  .cell .marks { top: 7px; right: 8px; }
+  .cell .marks i { width: 7px; height: 7px; }
+
+  /* En pantalla grande cabe el nombre entero del turno y la nota */
+  .cell .abbr { display: none; }
+  .cell .full { display: block; font-size: 11.5px; line-height: 1.25; font-weight: 600; }
+  .cell .note-prev {
+    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+    overflow: hidden; font-size: 10.5px; line-height: 1.3; opacity: .85; font-weight: 500;
+  }
+  .cell.has-shift .note-prev { color: rgba(255,255,255,.92); }
+
+  .year-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; }
+  .mini .mg span { font-size: 9.5px; }
+
+  .toolbar { margin-bottom: 14px; }
+  #periodLabel { font-size: 18px; min-width: 160px; }
+  .section-head h2 { font-size: 20px; }
+  .stat-cards { grid-template-columns: repeat(3, minmax(0, 240px)); }
+  .stat b { font-size: 24px; }
+
+  /* Dos columnas donde el contenido lo agradece */
+  .tab.cols > .col { display: block; }
+  .tab.cols.active { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 30px; align-items: start; }
+  .tab.cols .col > .section-head:first-child { margin-top: 0; }
+  .tab.cols .col > .section-head.mt:first-child { margin-top: 0; }
+  #statsBreakdown { max-width: 760px; }
+
+  /* Las hojas inferiores se convierten en ventanas centradas */
+  .sheet-backdrop { align-items: center; }
+  .sheet {
+    bottom: 0 !important; max-width: 580px; max-height: 86vh;
+    border-radius: 18px; border-bottom: 1px solid var(--border);
+    padding: 18px 24px 24px;
+  }
+  .sheet-grip { display: none; }
+  .shift-opts { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+
+  .toast { bottom: 28px; left: auto; right: 28px; transform: none; }
+  .list-item { transition: border-color .15s, transform .08s; }
+  .list-item:hover { border-color: var(--accent); }
+  .about { padding-bottom: 10px; }
+}
+
+/* Pantallas muy anchas: una columna más para el calendario */
+@media (min-width: 1500px) {
+  .cal-wrap { grid-template-columns: minmax(0, 1fr) 400px; }
+  .cell { min-height: 108px; }
+}

@@ -32,6 +32,11 @@
       <symbol id="i-pattern" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 17.5h7M17.5 14v7"/></symbol>
       <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
       <symbol id="i-grid" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></symbol>
+      <symbol id="i-cloud" viewBox="0 0 24 24"><path d="M17.5 19a4.5 4.5 0 0 0 .4-9 7 7 0 0 0-13.3 2A4 4 0 0 0 5 19Z"/></symbol>
+      <symbol id="i-cloud-ok" viewBox="0 0 24 24"><path d="M17.5 19a4.5 4.5 0 0 0 .4-9 7 7 0 0 0-13.3 2A4 4 0 0 0 5 19Z"/><path d="m9 14.5 2 2 4-4"/></symbol>
+      <symbol id="i-cloud-off" viewBox="0 0 24 24"><path d="M3 3l18 18"/><path d="M8.5 6.5A7 7 0 0 1 17.9 10a4.5 4.5 0 0 1 2.1 7.6"/><path d="M15 19H5a4 4 0 0 1-.4-8 6.9 6.9 0 0 1 .9-2.4"/></symbol>
+      <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-2.6-6.4"/><path d="M21 3v6h-6"/></symbol>
+      <symbol id="i-warn" viewBox="0 0 24 24"><path d="M12 3 2 20h20Z"/><path d="M12 10v4M12 17.5v.1"/></symbol>
     </defs>
   </svg>
 
@@ -41,6 +46,7 @@
       <h1>Turnos de trabajo</h1>
       <p id="topSubtitle">Planificación, notas y alertas</p>
     </div>
+    <button class="sync-chip off" id="syncChip" title="Sincronización"><svg><use href="#i-cloud-off"/></svg><span>Sin conectar</span></button>
     <button class="btn-ghost small" id="todayBtn">Hoy</button>
   </header>
 
@@ -66,28 +72,38 @@
       </div>
       <div class="paint-hint hidden" id="paintHint"></div>
 
-      <div id="monthView">
-        <div class="weekdays"><span>L</span><span>M</span><span>X</span><span>J</span><span>V</span><span class="we">S</span><span class="we">D</span></div>
-        <div class="month-grid" id="monthGrid"></div>
-        <div class="day-detail card" id="dayDetail"></div>
+      <!-- En móvil van uno debajo de otro; en PC, calendario y detalle en paralelo -->
+      <div class="cal-wrap" id="calWrap">
+        <div id="monthView">
+          <div class="weekdays"><span>L</span><span>M</span><span>X</span><span>J</span><span>V</span><span class="we">S</span><span class="we">D</span></div>
+          <div class="month-grid" id="monthGrid"></div>
+        </div>
+        <aside class="cal-side" id="calSide">
+          <div class="day-detail card" id="dayDetail"></div>
+          <div class="desk-only" id="sideAgenda"></div>
+        </aside>
       </div>
 
       <div id="yearView" class="year-grid hidden"></div>
     </section>
 
     <!-- ===== AGENDA ===== -->
-    <section id="tab-agenda" class="tab">
-      <div class="section-head">
-        <h2>Próximas alertas</h2>
-        <button class="btn primary small" id="newReminderBtn"><svg><use href="#i-plus"/></svg>Nueva</button>
+    <section id="tab-agenda" class="tab cols">
+      <div class="col">
+        <div class="section-head">
+          <h2>Próximas alertas</h2>
+          <button class="btn primary small" id="newReminderBtn"><svg><use href="#i-plus"/></svg>Nueva</button>
+        </div>
+        <div id="notifBanner"></div>
+        <div id="agendaList"></div>
       </div>
-      <div id="notifBanner"></div>
-      <div id="agendaList"></div>
-      <div class="section-head mt">
-        <h2>Anotaciones</h2>
-        <span class="muted small" id="notesRange"></span>
+      <div class="col">
+        <div class="section-head mt">
+          <h2>Anotaciones</h2>
+          <span class="muted small" id="notesRange"></span>
+        </div>
+        <div id="notesList"></div>
       </div>
-      <div id="notesList"></div>
     </section>
 
     <!-- ===== RESUMEN ===== -->
@@ -106,7 +122,8 @@
     </section>
 
     <!-- ===== AJUSTES ===== -->
-    <section id="tab-set" class="tab">
+    <section id="tab-set" class="tab cols">
+      <div class="col">
       <div class="section-head">
         <h2>Tipos de turno</h2>
         <button class="btn small" id="addShiftBtn"><svg><use href="#i-plus"/></svg>Añadir</button>
@@ -132,6 +149,18 @@
         <p class="hint">Para que los avisos lleguen siempre, en Ajustes de Android → Aplicaciones → Turnos → Batería, elige <b>Sin restricciones</b>. Las alertas se programan para los próximos 60 días; se renuevan cada vez que abres la app.</p>
       </div>
 
+      </div>
+      <div class="col">
+      <div class="section-head mt"><h2>Sincronización</h2><span class="sync-estado off" id="syncEstado">Sin conectar</span></div>
+      <div class="card">
+        <div class="sync-info" id="syncInfo"></div>
+        <div class="btn-row">
+          <button class="btn small" id="syncSetupBtn"><svg><use href="#i-cloud"/></svg>Conectar con GitHub</button>
+          <button class="btn small hidden" id="syncNowBtn"><svg><use href="#i-refresh"/></svg>Sincronizar ahora</button>
+        </div>
+        <p class="hint">Los cambios se envían solos unos segundos después de hacerlos, y se comprueban al abrir la app y cada minuto y medio. Si editas el mismo día en los dos sitios, se queda el cambio más reciente.</p>
+      </div>
+
       <div class="section-head mt"><h2>Datos</h2></div>
       <div class="card">
         <button class="btn block" id="exportBtn"><svg><use href="#i-down"/></svg>Exportar copia de seguridad</button>
@@ -141,6 +170,7 @@
         <p class="hint">Es compatible con las copias JSON de la versión web anterior.</p>
       </div>
       <p class="about" id="aboutLine">Turnos</p>
+      </div>
     </section>
   </main>
 
@@ -168,6 +198,7 @@
 
   <div class="toast hidden" id="toast"></div>
 
+  <script src="js/sync.js"></script>
   <script src="js/app.js"></script>
 </body>
 </html>
